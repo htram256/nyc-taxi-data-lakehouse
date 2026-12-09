@@ -65,7 +65,7 @@ flowchart TD
     subgraph BATCH[Batch Processing]
       A[NYC TLC Parquet] --> D[Dataproc / PySpark]
       B[Weather API] --> D
-      C[Holiday API] --> D
+      C[Nager.Date API] --> D
       D --> E[(GCS Bronze)]
       E --> F[Chuẩn hóa dữ liệu]
       L[Taxi Zone CSV] --> F
@@ -86,7 +86,7 @@ flowchart TD
       N --> Q
       Q --> R[Fact and Dimensions]
       R --> S[Aggregation Models]
-      S --> T[BI Dashboard]
+      S --> T[Looker Studio]
     end
     U[Apache Airflow] -.-> D
     U -.-> P
@@ -119,7 +119,7 @@ Hai pipeline hội tụ tại BigQuery. Airflow điều phối luồng batch; Pu
 |---|---|
 | ☁️ Google Cloud Storage | Lưu dữ liệu thô, dữ liệu chuẩn hóa và file Avro |
 | ⚡ Dataproc / PySpark | Xử lý phân tán, chuẩn hóa và nạp dữ liệu theo lô |
-| 🔄 Apache Airflow | Điều phối DAG, quản lý phụ thuộc giữa các task |
+| 🔄 Cloud Composer / Apache Airflow | Điều phối DAG, quản lý phụ thuộc giữa các task |
 | 📩 Pub/Sub | Truyền thông điệp chứa metadata file sự kiện |
 | 🚀 Cloud Run | Chạy CDC publisher, dbt và job kiểm thử GX |
 | 🌊 Dataflow / Apache Beam | Đọc Avro, xử lý streaming, kiểm tra và phân luồng dữ liệu |
@@ -127,16 +127,16 @@ Hai pipeline hội tụ tại BigQuery. Airflow điều phối luồng batch; Pu
 | 🧱 dbt / SQL | Chuẩn hóa dữ liệu, mô hình hóa, kiểm thử |
 | ✅ Great Expectations | Kiểm soát chất lượng dữ liệu staging |
 | 🐳 Docker | Đóng gói các thành phần triển khai |
-| 📊 BI Dashboard | Trực quan hóa chỉ số giao thông |
+| 📊 Looker Studio | Trực quan hóa chỉ số giao thông |
 
 ## 4. Nguồn dữ liệu
 
 | Nguồn | Định dạng | Nội dung | Mục đích |
 |---|---|---|---|
 | [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) | Parquet | Yellow Taxi, Green Taxi | Dữ liệu lịch sử chuyến đi |
-| [Open-Meteo](https://open-meteo.com/) | API/JSON | Dữ liệu thời tiết | Phân tích theo điều kiện thời tiết |
-| Holiday API | API/JSON | Ngày lễ | Bổ sung yếu tố lịch |
-| [Taxi Zone Lookup](batch_project/reference/taxi_lookup.csv) | CSV | Mã và tên vùng taxi | Chuẩn hóa địa điểm |
+| [Open-Meteo](https://open-meteo.com/) | API/JSON | Dữ liệu thời tiết theo giờ | Phân tích theo điều kiện thời tiết |
+| [Nager.Date API](https://date.nager.at/) | API/JSON | Ngày lễ tại Hoa Kỳ | Bổ sung yếu tố lịch |
+| [Taxi Zone Lookup](batch_project/reference/taxi_lookup.csv) | CSV | LocationID, Borough, Zone, Service Zone | Chuẩn hóa địa điểm |
 | [CDC sample](streaming_project/dataflow/sample_cdc.avro) | Avro | Bản ghi sự kiện mẫu | Kiểm thử streaming |
 
 ### 📋 Nhóm thuộc tính nghiệp vụ
@@ -185,7 +185,7 @@ Các nguồn lịch sử và streaming cần được đưa về cấu trúc th�
 
 **Đầu vào:** Silver Parquet. **Đầu ra:** bảng staging BigQuery.
 
-### 🔄 Bước 4 — Orchestration bằng Apache Airflow
+### 🔄 Bước 4 — Orchestration bằng Cloud Composer / Apache Airflow
 
 **Source:** [batch_pipeline_dag.py](batch_project/dags/batch_pipeline_dag.py)
 
@@ -236,6 +236,10 @@ flowchart LR
     class G bad
 ```
 
+### 6.0. Nguồn CDC và kiến trúc triển khai gốc
+
+Theo báo cáo toàn văn (mục 4.3), nhóm mô phỏng giao dịch taxi trên Cloud SQL PostgreSQL, dùng Datastream để thu nhận thay đổi và lưu Avro vào GCS. Eventarc kích hoạt Cloud Run Publisher, sau đó Pub/Sub chuyển metadata đến Dataflow. Repository hiện lưu phần publisher, Beam và các mẫu Avro; không bao gồm toàn bộ cấu hình hạ tầng nguồn.
+
 ### 6.1. CDC Publisher
 
 **File:** [app.py](streaming_project/cdc_publisher/app.py)
@@ -255,6 +259,10 @@ Publisher được đóng gói bằng Docker và triển khai dưới dạng Clo
 
 ### 6.3. Tích hợp Batch và Streaming
 
+**Cơ chế tích hợp:** hai staging model sử dụng cùng danh sách 9 thuộc tính để sinh surrogate key bằng dbt_utils: service_type, vendor_id, pickup_datetime, dropoff_datetime, pickup_location_id, dropoff_location_id, trip_distance, fare_amount và total_amount. Model unified dùng UNION ALL, giữ record_source, rồi dùng ROW_NUMBER theo trip_id để ưu tiên Batch và bản ghi Realtime mới nhất. Fact sử dụng incremental MERGE theo trip_id, partition theo tháng và clustering theo khu vực/loại dịch vụ; lookback mặc định 120 ngày.
+
+**Giới hạn:** cùng danh sách thuộc tính không tự bảo đảm khóa giống nhau nếu kiểu dữ liệu hoặc cách chuẩn hóa khác nhau. Cần kiểm thử các trường hợp trùng giữa nguồn, cập nhật đến muộn và chạy lại pipeline.
+
 | Batch | Streaming |
 |---|---|
 | Dữ liệu TLC theo tháng | Sự kiện file CDC Avro |
@@ -262,7 +270,7 @@ Publisher được đóng gói bằng Docker và triển khai dưới dạng Clo
 | PySpark trên Dataproc | Apache Beam trên Dataflow |
 | Historical staging | Real-time staging và error table |
 
-Hai nguồn được chuẩn hóa trong các model staging dbt, sau đó hợp nhất qua [int_taxi_trips_unified.sql](dbt/models/staging/int_taxi_trips_unified.sql). Đây là luồng CDC dựa trên file sự kiện, không phải minh chứng cho connector CDC trực tiếp từ cơ sở dữ liệu nguồn.
+Hai nguồn được chuẩn hóa trong các model staging dbt, sau đó hợp nhất qua [int_taxi_trips_unified.sql](dbt/models/staging/int_taxi_trips_unified.sql). Báo cáo ghi nhận nguồn CDC PostgreSQL qua Datastream; mã nguồn lưu trong repository tập trung vào phần xử lý file sự kiện phía downstream.
 
 ## 7. Data Quality và kiểm thử
 
@@ -275,6 +283,20 @@ Hai nguồn được chuẩn hóa trong các model staging dbt, sau đó hợp n
 | Streaming | Parse và kiểm tra dữ liệu, tách bản ghi lỗi | [stream_pipeline.py](streaming_project/dataflow/stream_pipeline.py) |
 | Data Mart | Kiểm thử schema và quan hệ mô hình | [schema.yml](dbt/models/mart/schema.yml) |
 | Giám sát | Truy vấn dữ liệu hợp lệ và lỗi | [dataflow](streaming_project/dataflow) |
+
+### 🔍 Nhóm kiểm tra Great Expectations
+
+Theo báo cáo đề án, các quy tắc chất lượng được thiết kế theo năm nhóm:
+
+| Nhóm | Nội dung kiểm tra |
+|---|---|
+| 🧱 Cấu trúc | Sự tồn tại của cột, kiểu dữ liệu |
+| 🔢 Giá trị | Null, miền giá trị cho phép, khoảng hợp lệ |
+| 📈 Phân phối | Phân phối giá trị, dấu hiệu bất thường |
+| 🕒 Thời gian | Định dạng ngày giờ và khoảng thời gian hợp lệ |
+| 🔗 Liên kết | Khóa ngoại và tính toàn vẹn dữ liệu |
+
+Trong DAG hiện có, GX chạy **sau khi nạp BigQuery Staging và trước dbt run**. Các nhóm trên mô tả phạm vi thiết kế trong báo cáo; chi tiết quy tắc thực thi xem tại [GX configuration](batch_project/gx).
 
 ### 🧪 Kiểm thử Streaming
 
@@ -353,7 +375,7 @@ Source: [dbt/models/mart](dbt/models/mart).
 
 ## 9. Dashboard và phân tích
 
-### 📊 Reporting Layer
+### 📊 Reporting Layer — Looker Studio
 
 | Bảng aggregate | Chỉ số / góc nhìn | Biểu đồ phù hợp |
 |---|---|---|
@@ -371,7 +393,16 @@ Source: [dbt/models/mart](dbt/models/mart).
 - Xu hướng doanh thu biến động ra sao theo ngày?
 - Nhu cầu taxi biến động như thế nào trong các tuần có điều kiện thời tiết khác nhau?
 
-Các bảng aggregate cung cấp dữ liệu sẵn sàng cho dashboard, giúp tách logic tính toán khỏi tầng trình bày. Ảnh dashboard và kết quả số liệu thực tế chưa được lưu trong repository này, vì vậy không đưa số liệu chưa xác minh vào README.
+Các bảng aggregate cung cấp dữ liệu sẵn sàng cho dashboard, giúp tách logic tính toán khỏi tầng trình bày. Theo báo cáo toàn văn, hình 4.22 (trang PDF 43) ghi nhận kết quả hợp nhất tại fact_taxi_trips; hình 4.23 (trang PDF 44) ghi nhận dashboard Looker Studio. Các chỉ số tại thời điểm chụp:
+
+| 📊 Chỉ số | Kết quả lịch sử |
+|---|---:|
+| Tổng chuyến đi | ~212,3 triệu |
+| Chuyến đi Realtime | 503 |
+| Giá cước trung bình | 12,80 USD |
+| Khoảng cách trung bình | 1,87 dặm |
+
+Dashboard có bộ lọc thời gian, thời tiết, nguồn dữ liệu; biểu đồ nhu cầu theo thời gian, bản đồ pickup/dropoff và bảng chuyến Realtime mới nhất. Báo cáo ghi nhận dbt-run và dbt-test hoàn thành thành công trong môi trường GCP gốc. Đây là kết quả lịch sử theo báo cáo, không phải kết quả chạy lại hiện tại; chưa đủ để xác nhận mọi trường hợp deduplication xuyên nguồn hoặc độ trễ cập nhật.
 
 ## 10. Cấu trúc repository
 
@@ -459,13 +490,19 @@ Cần GCP project có billing, IAM/service account phù hợp, GCS, BigQuery, Pu
 ## 12. Hạn chế và hướng phát triển
 
 - Đây là dự án học tập nhóm; môi trường GCP gốc hiện không còn hoạt động. Source code, sơ đồ và log phát triển được lưu để tham khảo.
-- Luồng streaming sử dụng CDC Avro/file events; chưa chứng minh kết nối CDC trực tiếp với một database đang vận hành.
+- Nguồn Streaming trong báo cáo sử dụng PostgreSQL và Datastream với dữ liệu chủ yếu mô phỏng. Cần kiểm thử thêm tính nhất quán khóa giữa hai nguồn và cập nhật tự động Gold Mart.
 - Có thể cải tiến bằng cấu hình tham số hóa, Infrastructure as Code, CI/CD, cảnh báo monitoring, kiểm soát chi phí và cơ chế replay/idempotency chặt chẽ hơn.
 - Có thể xây dựng phiên bản local-first để trình diễn pipeline mà không phụ thuộc tài nguyên cloud trả phí.
 
 ---
 
 ### 📚 Tài liệu tham khảo
+
+- Báo cáo toàn văn Capstone 2 (55 trang), mục 4.3.9, 4.5, 5.1.1 và 6.1; hình 4.22–4.23.
+
+- Báo cáo Đề án thực hành 2 — *Xây dựng nền tảng dữ liệu vận tải đô thị trên Google Cloud* (tài liệu nội bộ dự án, 11 trang): bối cảnh, mục tiêu, nguồn dữ liệu, kiến trúc, Batch Pipeline, Cloud Composer DAG, Medallion và kiểm soát chất lượng.
+- [Nager.Date](https://date.nager.at/) — dữ liệu ngày lễ.
+- [Looker Studio](https://lookerstudio.google.com/) — nền tảng dashboard trong thiết kế dự án.
 
 - [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
 - [Google Cloud Documentation](https://cloud.google.com/docs)
