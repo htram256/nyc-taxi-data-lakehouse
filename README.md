@@ -1,249 +1,476 @@
-# NYC Taxi Data Lakehouse on Google Cloud
+# 🚕 NYC Taxi Data Lakehouse | Google Cloud Platform
 
-An end-to-end data engineering project integrating historical NYC taxi trip data and near-real-time change events into a cloud-based analytical warehouse. The solution combines batch ingestion, streaming ingestion, data quality validation, dimensional modeling, and analytics-ready datasets.
+<p align="center">
+  <img alt="Google Cloud" src="https://img.shields.io/badge/Google_Cloud-4285F4?style=for-the-badge&logo=googlecloud&logoColor=white" />
+  <img alt="Python" src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" />
+  <img alt="Apache Spark" src="https://img.shields.io/badge/Apache_Spark-E25A1C?style=for-the-badge&logo=apachespark&logoColor=white" />
+  <img alt="Airflow" src="https://img.shields.io/badge/Apache_Airflow-017CEE?style=for-the-badge&logo=apacheairflow&logoColor=white" />
+  <img alt="BigQuery" src="https://img.shields.io/badge/BigQuery-669DF6?style=for-the-badge&logo=googlebigquery&logoColor=white" />
+  <img alt="Apache Beam" src="https://img.shields.io/badge/Apache_Beam-F58220?style=for-the-badge&logo=apachebeam&logoColor=white" />
+  <img alt="dbt" src="https://img.shields.io/badge/dbt-FF694B?style=for-the-badge&logo=dbt&logoColor=white" />
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
+</p>
 
-> **Project status:** Academic team project. This repository documents the original Google Cloud implementation. The cloud environment is not currently active; the architecture and source code are retained for review and reproducibility.
+> **Dự án Data Engineering end-to-end:** Xây dựng hệ thống tích hợp dữ liệu taxi New York từ nhiều nguồn, kết hợp xử lý theo lô (Batch) và xử lý sự kiện gần thời gian thực (Streaming), kiểm soát chất lượng dữ liệu, xây dựng Data Warehouse và phục vụ phân tích giao thông đô thị.
 
-## Table of contents
+![Project](https://img.shields.io/badge/Project-Academic_Team-8250DF) ![Architecture](https://img.shields.io/badge/Architecture-Batch_%2B_Streaming-2EA44F) ![Status](https://img.shields.io/badge/Cloud-Archived-orange)
 
-- [Business context](#business-context)
-- [Architecture](#architecture)
-- [Technology stack](#technology-stack)
-- [Data sources](#data-sources)
-- [Batch processing](#batch-processing)
-- [Streaming processing](#streaming-processing)
-- [Data quality](#data-quality)
-- [Data warehouse and analytics](#data-warehouse-and-analytics)
-- [Repository structure](#repository-structure)
-- [Getting started](#getting-started)
-- [Limitations and future improvements](#limitations-and-future-improvements)
+---
 
-## Business context
+## 📑 Mục lục
 
-Taxi trip records describe urban mobility, but raw monthly files and incoming trip events are not directly suitable for operational reporting. This project addresses the challenge of integrating heterogeneous data, processing historical and incoming records, and providing a consistent analytical model for transportation analysis.
+- [1. Tổng quan bài toán](#1-tổng-quan-bài-toán)
+- [2. Kiến trúc hệ thống](#2-kiến-trúc-hệ-thống)
+- [3. Công nghệ sử dụng](#3-công-nghệ-sử-dụng)
+- [4. Nguồn dữ liệu](#4-nguồn-dữ-liệu)
+- [5. Batch Data Pipeline](#5-batch-data-pipeline)
+- [6. Streaming Data Pipeline](#6-streaming-data-pipeline)
+- [7. Data Quality và kiểm thử](#7-data-quality-và-kiểm-thử)
+- [8. Data Warehouse và dbt](#8-data-warehouse-và-dbt)
+- [9. Dashboard và phân tích](#9-dashboard-và-phân-tích)
+- [10. Cấu trúc repository](#10-cấu-trúc-repository)
+- [11. Hướng dẫn triển khai](#11-hướng-dẫn-triển-khai)
+- [12. Hạn chế và hướng phát triển](#12-hạn-chế-và-hướng-phát-triển)
 
-**Analytical questions:**
+---
 
-- How do trip demand and revenue change over time?
-- Which pickup and drop-off zones have the highest trip volumes?
-- How does demand vary by hour and day of week?
-- How does weather relate to weekly taxi demand?
-- How can historical records and incoming trip events be combined for reporting while retaining data quality controls?
+## 1. Tổng quan bài toán
 
-## Architecture
+### 🎯 Bối cảnh
+
+Dữ liệu chuyến taxi NYC TLC được công bố dưới dạng file theo từng tháng. Dữ liệu có nhiều loại dịch vụ taxi, cấu trúc khác nhau và cần bổ sung thông tin khu vực, thời tiết, ngày lễ để phân tích. Một hệ thống chỉ sử dụng file rời hoặc truy vấn trực tiếp dữ liệu thô sẽ khó duy trì khi dữ liệu tăng và cần tích hợp thêm sự kiện mới.
+
+### 💡 Mục tiêu
+
+- Tích hợp dữ liệu từ file Parquet, CSV, API và dữ liệu sự kiện Avro.
+- Tách tầng Bronze (dữ liệu thô), Silver (dữ liệu chuẩn hóa) và tầng phục vụ phân tích trên BigQuery.
+- Tự động hóa các bước xử lý lịch sử bằng Apache Airflow.
+- Tiếp nhận sự kiện thay đổi qua Pub/Sub và Apache Beam, tách bản ghi lỗi khỏi bản ghi hợp lệ.
+- Kiểm tra chất lượng dữ liệu bằng Great Expectations và dbt.
+- Xây dựng mô hình Fact - Dimension và các bảng tổng hợp phục vụ dashboard.
+
+| Bài toán phân tích | Giá trị sử dụng |
+|---|---|
+| Nhu cầu taxi theo giờ, ngày trong tuần | Xác định thời điểm cao điểm |
+| Phân bố điểm đón và trả khách | Nhận diện khu vực tập trung nhu cầu |
+| Doanh thu theo thời gian | Theo dõi xu hướng hoạt động |
+| Thời tiết và ngày lễ | Bổ sung bối cảnh khi đánh giá biến động nhu cầu |
+
+## 2. Kiến trúc hệ thống
+
+### 🏗️ Kiến trúc tổng thể
 
 ```mermaid
 flowchart TD
-    A[NYC TLC monthly Parquet] --> D[Dataproc PySpark ingestion]
-    B[Weather API] --> D
-    C[Holiday API] --> D
-    D --> E[GCS Bronze]
-    E --> F[Dataproc transformation]
-    L[Taxi zone lookup] --> F
-    F --> G[GCS Silver]
-    G --> H[BigQuery historical staging]
-    I[CDC Avro files in GCS] --> J[Cloud Run publisher]
-    J --> K[Pub/Sub file notifications]
-    K --> M[Dataflow / Apache Beam]
-    I --> M
-    M --> N[BigQuery real-time staging]
-    M --> O[BigQuery error table]
-    H --> P[Great Expectations validation]
-    P --> Q[dbt staging and unified trips]
-    N --> Q
-    Q --> R[Dimensional warehouse]
-    R --> S[Analytical aggregates]
-    S --> T[Dashboard / BI]
-    U[Airflow orchestration] -.-> D
+    subgraph BATCH[Batch Processing]
+      A[NYC TLC Parquet] --> D[Dataproc / PySpark]
+      B[Weather API] --> D
+      C[Holiday API] --> D
+      D --> E[(GCS Bronze)]
+      E --> F[Chuẩn hóa dữ liệu]
+      L[Taxi Zone CSV] --> F
+      F --> G[(GCS Silver)]
+      G --> H[(BigQuery Batch Staging)]
+      H --> P[Great Expectations]
+    end
+    subgraph STREAM[Streaming Processing]
+      I[(GCS CDC Avro)] --> J[Cloud Run Publisher]
+      J --> K[Pub/Sub]
+      K --> M[Dataflow / Apache Beam]
+      I --> M
+      M --> N[(BigQuery Realtime Staging)]
+      M --> O[(Error Table)]
+    end
+    subgraph ANALYTICS[Data Warehouse and Analytics]
+      P --> Q[dbt Unified Trips]
+      N --> Q
+      Q --> R[Fact and Dimensions]
+      R --> S[Aggregation Models]
+      S --> T[BI Dashboard]
+    end
+    U[Apache Airflow] -.-> D
     U -.-> P
     U -.-> Q
+    classDef batch fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef stream fill:#ffedd5,stroke:#ea580c,color:#431407
+    classDef warehouse fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef err fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    classDef control fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    class A,B,C,D,E,F,G,H,L batch
+    class I,J,K,M,N stream
+    class Q,R,S,T warehouse
+    class O err
+    class U,P control
 ```
 
-The batch and streaming paths converge in BigQuery and dbt. The streaming path processes file-based CDC notifications rather than querying the historical TLC data source continuously.
+| Màu trong sơ đồ | Thành phần |
+|---|---|
+| 🔵 Xanh dương | Batch ingestion và ETL |
+| 🟠 Cam | Streaming và event-driven processing |
+| 🟣 Tím | Điều phối và kiểm tra chất lượng |
+| 🟢 Xanh lá | Data Warehouse và Analytics |
+| 🔴 Đỏ | Luồng xử lý bản ghi lỗi |
 
-## Technology stack
+Hai pipeline hội tụ tại BigQuery. Airflow điều phối luồng batch; Pub/Sub và Dataflow tiếp nhận các sự kiện file Avro. dbt chuẩn hóa và hợp nhất hai nguồn để xây dựng các mô hình phục vụ phân tích.
 
-| Layer | Technology | Purpose |
-|---|---|---|
-| Storage | Google Cloud Storage | Raw and standardized Parquet data; streaming Avro files |
-| Batch compute | Dataproc, PySpark | Extraction, data cleaning, transformation and staging load |
-| Orchestration | Apache Airflow | Dependency management and scheduling of batch jobs |
-| Event ingestion | Cloud Run, Pub/Sub | Publish file-event metadata and decouple producers from consumers |
-| Stream processing | Dataflow, Apache Beam | Read Avro records, parse and validate events, route outputs |
-| Data quality | Great Expectations, dbt tests | Validate staging and analytical models |
-| Warehouse | BigQuery | Historical and real-time staging, dimensions, facts and aggregates |
-| Transformation | dbt, SQL | Unified data model and analytical tables |
-| Deployment | Docker, Cloud Run jobs | Containerized dbt and quality validation workloads |
-| Visualization | BI/dashboard layer | Present mobility and revenue metrics |
+## 3. Công nghệ sử dụng
 
-## Data sources
+| Công nghệ | Nhiệm vụ trong dự án |
+|---|---|
+| ☁️ Google Cloud Storage | Lưu dữ liệu thô, dữ liệu chuẩn hóa và file Avro |
+| ⚡ Dataproc / PySpark | Xử lý phân tán, chuẩn hóa và nạp dữ liệu theo lô |
+| 🔄 Apache Airflow | Điều phối DAG, quản lý phụ thuộc giữa các task |
+| 📩 Pub/Sub | Truyền thông điệp chứa metadata file sự kiện |
+| 🚀 Cloud Run | Chạy CDC publisher, dbt và job kiểm thử GX |
+| 🌊 Dataflow / Apache Beam | Đọc Avro, xử lý streaming, kiểm tra và phân luồng dữ liệu |
+| 🗄️ BigQuery | Data Warehouse, staging, mart và aggregate |
+| 🧱 dbt / SQL | Chuẩn hóa dữ liệu, mô hình hóa, kiểm thử |
+| ✅ Great Expectations | Kiểm soát chất lượng dữ liệu staging |
+| 🐳 Docker | Đóng gói các thành phần triển khai |
+| 📊 BI Dashboard | Trực quan hóa chỉ số giao thông |
 
-| Source | Data | Role |
-|---|---|---|
-| [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) | Yellow and green taxi records, monthly Parquet files | Historical trip fact data |
-| [Open-Meteo](https://open-meteo.com/) | Historical weather observations | Weather-related analysis |
-| Public holiday API | Holiday dates | Calendar context |
-| TLC taxi zone lookup | Location identifiers and zone attributes | Geographic dimension |
-| CDC Avro sample / file events | Incoming trip changes | Streaming ingestion and validation |
+## 4. Nguồn dữ liệu
 
-## Batch processing
+| Nguồn | Định dạng | Nội dung | Mục đích |
+|---|---|---|---|
+| [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) | Parquet | Yellow Taxi, Green Taxi | Dữ liệu lịch sử chuyến đi |
+| [Open-Meteo](https://open-meteo.com/) | API/JSON | Dữ liệu thời tiết | Phân tích theo điều kiện thời tiết |
+| Holiday API | API/JSON | Ngày lễ | Bổ sung yếu tố lịch |
+| [Taxi Zone Lookup](batch_project/reference/taxi_lookup.csv) | CSV | Mã và tên vùng taxi | Chuẩn hóa địa điểm |
+| [CDC sample](streaming_project/dataflow/sample_cdc.avro) | Avro | Bản ghi sự kiện mẫu | Kiểm thử streaming |
 
-The historical pipeline implements a layered approach from raw files to analytical tables.
+### 📋 Nhóm thuộc tính nghiệp vụ
 
-### 1. Ingestion — Bronze
+- **Thời gian:** thời điểm đón khách, trả khách.
+- **Địa điểm:** mã zone đón/trả khách, thuộc tính khu vực từ lookup.
+- **Chuyến đi:** khoảng cách, số hành khách, loại dịch vụ.
+- **Thanh toán:** loại thanh toán, giá cước và các khoản liên quan.
+- **Bối cảnh:** thời tiết, ngày lễ.
 
-[01_ingest_to_bronze.py](batch_project/spark_jobs/01_ingest_to_bronze.py) retrieves monthly yellow and green taxi data, weather observations and holiday data, then stores raw inputs in Cloud Storage. The Bronze layer separates source extraction from downstream transformations.
+Các nguồn lịch sử và streaming cần được đưa về cấu trúc thống nhất trước khi tổng hợp chỉ số. Xem định nghĩa nguồn trong [sources.yml](dbt/models/staging/sources.yml) và [schema JSON](batch_project/schema).
 
-### 2. Transformation — Silver
+## 5. Batch Data Pipeline
 
-[02_bronze_to_silver.py](batch_project/spark_jobs/02_bronze_to_silver.py) processes the raw datasets using PySpark, standardizes trip schemas across taxi types, enriches records using lookup data, and prepares weather and holiday datasets. Standardized outputs are written to Cloud Storage in Parquet format.
+### 🥉 Bước 1 — Ingestion vào Bronze Layer
 
-### 3. Warehouse loading — Staging
+**Source:** [01_ingest_to_bronze.py](batch_project/spark_jobs/01_ingest_to_bronze.py)
 
-[03_silver_to_staging.py](batch_project/spark_jobs/03_silver_to_staging.py) loads standardized data into BigQuery staging tables. The implementation includes validation and period-based loading logic. JSON schemas are maintained in [batch_project/schema](batch_project/schema).
+- Tải dữ liệu Yellow và Green Taxi theo kỳ tháng từ NYC TLC.
+- Thu thập thông tin thời tiết và ngày lễ từ API.
+- Lưu dữ liệu đầu vào trên Google Cloud Storage để tách biệt bước thu thập với xử lý downstream.
+- Khi một bước chuyển đổi gặp lỗi, dữ liệu raw là nguồn để kiểm tra lại và chạy lại quy trình.
 
-### 4. Orchestration
+**Đầu vào:** file Parquet và phản hồi API. **Đầu ra:** dữ liệu Bronze trên GCS.
 
-The [Airflow batch DAG](batch_project/dags/batch_pipeline_dag.py) coordinates source availability, Dataproc processing, the Great Expectations Cloud Run job, and dbt run/test jobs. [Airflow monitoring](batch_project/dags/airflow_monitoring.py) contains the monitoring implementation.
+### 🥈 Bước 2 — Transformation vào Silver Layer
+
+**Source:** [02_bronze_to_silver.py](batch_project/spark_jobs/02_bronze_to_silver.py)
+
+- Đọc dữ liệu từ Bronze bằng PySpark.
+- Chuẩn hóa cấu trúc Yellow Taxi và Green Taxi để sử dụng chung trong hệ thống phân tích.
+- Đưa kiểu dữ liệu và tên thuộc tính về cấu trúc phù hợp với tầng downstream.
+- Sử dụng taxi lookup để bổ sung ngữ cảnh địa điểm; chuẩn bị dữ liệu thời tiết và ngày lễ.
+- Ghi dữ liệu đã chuẩn hóa dưới dạng Parquet vào Silver Layer.
+
+**Đầu vào:** Bronze và lookup. **Đầu ra:** các bộ dữ liệu Silver.
+
+### 🥇 Bước 3 — Load vào BigQuery Staging
+
+**Source:** [03_silver_to_staging.py](batch_project/spark_jobs/03_silver_to_staging.py)
+
+- Đọc dữ liệu Silver.
+- Áp dụng schema và logic kiểm tra trước khi ghi.
+- Nạp dữ liệu theo kỳ xử lý vào BigQuery staging.
+- Tạo đầu vào cho các bước kiểm tra chất lượng và mô hình hóa downstream.
+
+**Đầu vào:** Silver Parquet. **Đầu ra:** bảng staging BigQuery.
+
+### 🔄 Bước 4 — Orchestration bằng Apache Airflow
+
+**Source:** [batch_pipeline_dag.py](batch_project/dags/batch_pipeline_dag.py)
+
+```mermaid
+flowchart TD
+    A[Kiểm tra dữ liệu TLC] --> B[Dataproc: Ingest Bronze]
+    B --> C[Dataproc: Transform Silver]
+    C --> D[Dataproc: Load Staging]
+    D --> E[Cloud Run: GX validation]
+    E --> F[Cloud Run: dbt run]
+    F --> G[Cloud Run: dbt test]
+    classDef ingest fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef test fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef model fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class A,B,C,D ingest
+    class E,G test
+    class F model
+```
+
+| Thành phần DAG | Chức năng |
+|---|---|
+| Kiểm tra nguồn | Chờ dữ liệu TLC sẵn sàng |
+| DataprocCreateBatchOperator | Tạo các batch PySpark cho Bronze, Silver và staging |
+| CloudRunExecuteJobOperator | Kích hoạt job kiểm thử và mô hình hóa |
+| dbt run | Xây dựng bảng phân tích |
+| dbt test | Kiểm tra mô hình sau khi xây dựng |
+
+Các task có quan hệ phụ thuộc để bước downstream chỉ tiếp tục khi bước upstream đáp ứng điều kiện thực thi. Theo dõi workflow tại [airflow_monitoring.py](batch_project/dags/airflow_monitoring.py).
+
+## 6. Streaming Data Pipeline
+
+### 🌊 Luồng xử lý sự kiện
 
 ```mermaid
 flowchart LR
-    A[Check source] --> B[Bronze ingestion] --> C[Silver processing] --> D[BigQuery staging]
-    D --> E[GX validation] --> F[dbt run] --> G[dbt test]
+    A[(Avro / GCS)] --> B[Cloud Run]
+    B --> C[Pub/Sub]
+    C --> D[Beam / Dataflow]
+    A --> D
+    D --> E{Validation}
+    E -->|Hợp lệ| F[(Realtime Staging)]
+    E -->|Không hợp lệ| G[(Error Table)]
+    classDef source fill:#ffedd5,stroke:#ea580c,color:#431407
+    classDef good fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef bad fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    class A,B,C,D,E source
+    class F good
+    class G bad
 ```
 
-## Streaming processing
+### 6.1. CDC Publisher
 
-The streaming component demonstrates event-driven ingestion of trip changes using Avro files and Pub/Sub.
+**File:** [app.py](streaming_project/cdc_publisher/app.py)
 
-1. The [CDC publisher](streaming_project/cdc_publisher/app.py), deployed as a Cloud Run service, publishes file metadata to Pub/Sub.
-2. [stream_pipeline.py](streaming_project/dataflow/stream_pipeline.py) consumes these messages using Apache Beam on Dataflow.
-3. The pipeline reads the referenced Avro files from Cloud Storage, parses trip records and applies validation.
-4. Valid records are routed to the BigQuery real-time staging table; invalid records are sent to an error table for troubleshooting.
-5. dbt unifies real-time and historical staging data for downstream analysis.
+Publisher được đóng gói bằng Docker và triển khai dưới dạng Cloud Run service. Khi nhận thông tin về file CDC Avro trên GCS, publisher tạo thông điệp metadata gửi tới Pub/Sub. Việc truyền thông điệp thay vì truyền toàn bộ file giúp tách thành phần phát sự kiện khỏi thành phần xử lý dữ liệu.
 
-The implementation includes scripts for creating tables, deploying and cancelling the Dataflow job, inspecting Avro, and querying accepted and rejected records.
+### 6.2. Dataflow / Apache Beam
 
-**Testing:** [Local parser test](streaming_project/dataflow/test_local_parser.py) and [Beam transform test](streaming_project/dataflow/test_beam_transforms.py) can be used to verify parsing and error routing. Historical test outputs are retained in [streaming_project/evidence](streaming_project/evidence). These are development evidence, not a claim of current cloud uptime or throughput.
+**File:** [stream_pipeline.py](streaming_project/dataflow/stream_pipeline.py)
 
-## Data quality
+1. Đọc sự kiện metadata từ Pub/Sub.
+2. Xác định file Avro tương ứng trên Cloud Storage.
+3. Đọc và parse các bản ghi CDC.
+4. Chuẩn hóa dữ liệu theo cấu trúc đích và kiểm tra tính hợp lệ.
+5. Ghi bản ghi hợp lệ vào bảng real-time staging trên BigQuery.
+6. Đưa bản ghi lỗi sang bảng lỗi riêng để hỗ trợ rà soát và không trộn dữ liệu lỗi vào tập phân tích.
 
-| Control | Implementation |
+### 6.3. Tích hợp Batch và Streaming
+
+| Batch | Streaming |
 |---|---|
-| Warehouse schema | JSON schema files and BigQuery staging definitions |
-| Batch expectations | Great Expectations suite and staging checkpoint |
-| Streaming validation | Beam parsing, validation, and error routing |
-| Model testing | dbt schema tests on dimensional and fact models |
-| Operational inspection | SQL checks for real-time trips and errors |
+| Dữ liệu TLC theo tháng | Sự kiện file CDC Avro |
+| Điều phối bằng Airflow | Kích hoạt theo thông điệp Pub/Sub |
+| PySpark trên Dataproc | Apache Beam trên Dataflow |
+| Historical staging | Real-time staging và error table |
 
-See [Great Expectations configuration](batch_project/gx), [dbt schema tests](dbt/models/mart/schema.yml), and [streaming checks](streaming_project/dataflow).
+Hai nguồn được chuẩn hóa trong các model staging dbt, sau đó hợp nhất qua [int_taxi_trips_unified.sql](dbt/models/staging/int_taxi_trips_unified.sql). Đây là luồng CDC dựa trên file sự kiện, không phải minh chứng cho connector CDC trực tiếp từ cơ sở dữ liệu nguồn.
 
-## Data warehouse and analytics
+## 7. Data Quality và kiểm thử
 
-### Dimensional model
+### 🛡️ Kiểm soát chất lượng theo tầng
 
-The dbt project separates source standardization, the unified trip model, dimensional marts and reporting aggregates.
+| Tầng | Phương pháp | File minh chứng |
+|---|---|---|
+| Batch staging | JSON schema | [schema](batch_project/schema) |
+| Batch validation | Expectation suite, checkpoint | [gx](batch_project/gx) |
+| Streaming | Parse và kiểm tra dữ liệu, tách bản ghi lỗi | [stream_pipeline.py](streaming_project/dataflow/stream_pipeline.py) |
+| Data Mart | Kiểm thử schema và quan hệ mô hình | [schema.yml](dbt/models/mart/schema.yml) |
+| Giám sát | Truy vấn dữ liệu hợp lệ và lỗi | [dataflow](streaming_project/dataflow) |
 
-| Model | Purpose |
+### 🧪 Kiểm thử Streaming
+
+| Bài kiểm thử | Mục đích | Minh chứng |
+|---|---|---|
+| Local parser | Kiểm tra đọc và phân tích Avro, phát hiện dữ liệu không hợp lệ | [test_local_parser.py](streaming_project/dataflow/test_local_parser.py) |
+| Beam DirectRunner | Kiểm tra transform và phân luồng hợp lệ/lỗi | [test_beam_transforms.py](streaming_project/dataflow/test_beam_transforms.py) |
+| Avro inspection | Kiểm tra cấu trúc file mẫu | [inspect_avro.py](streaming_project/dataflow/inspect_avro.py) |
+| BigQuery SQL checks | Kiểm tra dữ liệu đã tiếp nhận và bản ghi lỗi | [check_realtime_trips.sql](streaming_project/dataflow/check_realtime_trips.sql), [check_realtime_errors.sql](streaming_project/dataflow/check_realtime_errors.sql) |
+
+📁 Các log phát triển được lưu tại [streaming_project/evidence](streaming_project/evidence), gồm kết quả kiểm thử parser và Beam DirectRunner. Đây là bằng chứng kiểm thử lịch sử, không phải kết quả chạy lại trong môi trường cloud hiện tại.
+
+## 8. Data Warehouse và dbt
+
+### 🧱 Các tầng mô hình
+
+```mermaid
+flowchart TD
+    A[Historical Staging] --> C[stg_taxi_trips]
+    B[Realtime Staging] --> D[stg_realtime_taxi_trips]
+    C --> E[int_taxi_trips_unified]
+    D --> E
+    E --> F[fact_taxi_trips]
+    G[Dimensions] --> F
+    F --> H[Aggregate Models]
+    H --> I[Dashboard]
+    classDef stg fill:#dbeafe,stroke:#2563eb,color:#172554
+    classDef mart fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef gold fill:#dcfce7,stroke:#16a34a,color:#14532d
+    class A,B,C,D,E stg
+    class F,G mart
+    class H,I gold
+```
+
+| Layer | Model | Chức năng |
+|---|---|---|
+| Staging | [stg_taxi_trips](dbt/models/staging/stg_taxi_trips.sql) | Chuẩn hóa taxi lịch sử |
+| Staging | [stg_realtime_taxi_trips](dbt/models/staging/stg_realtime_taxi_trips.sql) | Chuẩn hóa sự kiện streaming |
+| Staging | [stg_taxi_lookup](dbt/models/staging/stg_taxi_lookup.sql) | Chuẩn hóa lookup địa điểm |
+| Intermediate | [int_taxi_trips_unified](dbt/models/staging/int_taxi_trips_unified.sql) | Tích hợp hai luồng |
+| Mart | [fact_taxi_trips](dbt/models/mart/fact_taxi_trips.sql) | Fact trung tâm phục vụ phân tích chuyến đi |
+| Aggregate | [aggregate](dbt/models/aggregate) | Các bảng tổng hợp tối ưu cho báo cáo |
+
+### ⭐ Mô hình Fact - Dimension
+
+```mermaid
+flowchart TD
+    L[dim_location] --- F[(fact_taxi_trips)]
+    T[dim_time] --- F
+    V[dim_vendor] --- F
+    S[dim_service_type] --- F
+    P[dim_payment] --- F
+    R[dim_rate_code] --- F
+    W[dim_weather] --- F
+    H[dim_holiday] --- F
+    classDef fact fill:#2563eb,stroke:#1d4ed8,color:white
+    classDef dim fill:#dbeafe,stroke:#60a5fa,color:#172554
+    class F fact
+    class L,T,V,S,P,R,W,H dim
+```
+
+*Sơ đồ logic các chiều phân tích, không thay thế định nghĩa khóa và quan hệ vật lý trong SQL.*
+
+| Dimension | Ý nghĩa |
 |---|---|
-| stg_taxi_trips | Historical trips |
-| stg_realtime_taxi_trips | Incoming trip records |
-| stg_taxi_lookup | Taxi zone reference data |
-| int_taxi_trips_unified | Unified historical and real-time records |
-| fact_taxi_trips | Central trip fact model |
-| dim_location | Pickup/drop-off location context |
-| dim_time | Time context |
-| dim_vendor | Taxi vendor context |
-| dim_service_type | Taxi service category |
-| dim_payment | Payment method |
-| dim_rate_code | Rate code context |
-| dim_weather | Weather context |
-| dim_holiday | Holiday context |
+| dim_location | Khu vực đón/trả khách |
+| dim_time | Thời gian |
+| dim_vendor | Nhà cung cấp dịch vụ taxi |
+| dim_service_type | Loại hình dịch vụ |
+| dim_payment | Phương thức thanh toán |
+| dim_rate_code | Loại biểu giá |
+| dim_weather | Bối cảnh thời tiết |
+| dim_holiday | Bối cảnh ngày lễ |
 
-### Analytics-ready models
+Source: [dbt/models/mart](dbt/models/mart).
 
-| Aggregate model | Reporting use case |
-|---|---|
-| agg_pickup_zone_map | Spatial pickup demand |
-| agg_dropoff_zone_map | Spatial drop-off demand |
-| agg_revenue_by_date | Revenue trends |
-| agg_trips_by_day_of_week | Weekly demand patterns |
-| agg_trips_by_zone_hour | Location and hourly demand |
-| agg_weather_impact_weekly | Weekly weather and trip patterns |
+## 9. Dashboard và phân tích
 
-These models are designed to support dashboard views of revenue, trip counts, geographic distribution, temporal patterns and weather-related trends. The dashboard itself is not included in the source repository, and the cloud reporting environment is not currently available for verification.
+### 📊 Reporting Layer
 
-## Repository structure
+| Bảng aggregate | Chỉ số / góc nhìn | Biểu đồ phù hợp |
+|---|---|---|
+| [agg_revenue_by_date](dbt/models/aggregate/agg_revenue_by_date.sql) | Xu hướng doanh thu theo ngày | Line chart |
+| [agg_trips_by_day_of_week](dbt/models/aggregate/agg_trips_by_day_of_week.sql) | Phân bố chuyến đi theo ngày trong tuần | Bar chart |
+| [agg_trips_by_zone_hour](dbt/models/aggregate/agg_trips_by_zone_hour.sql) | Nhu cầu theo vùng và giờ | Heatmap |
+| [agg_pickup_zone_map](dbt/models/aggregate/agg_pickup_zone_map.sql) | Phân bố điểm đón khách | Map |
+| [agg_dropoff_zone_map](dbt/models/aggregate/agg_dropoff_zone_map.sql) | Phân bố điểm trả khách | Map |
+| [agg_weather_impact_weekly](dbt/models/aggregate/agg_weather_impact_weekly.sql) | Nhu cầu và thời tiết theo tuần | Time-series comparison |
+
+### 🔎 Ví dụ câu hỏi phân tích
+
+- Khung giờ nào có nhu cầu taxi cao tại từng vùng?
+- Khu vực đón khách và khu vực trả khách có phân bố khác nhau như thế nào?
+- Xu hướng doanh thu biến động ra sao theo ngày?
+- Nhu cầu taxi biến động như thế nào trong các tuần có điều kiện thời tiết khác nhau?
+
+Các bảng aggregate cung cấp dữ liệu sẵn sàng cho dashboard, giúp tách logic tính toán khỏi tầng trình bày. Ảnh dashboard và kết quả số liệu thực tế chưa được lưu trong repository này, vì vậy không đưa số liệu chưa xác minh vào README.
+
+## 10. Cấu trúc repository
 
 ```text
 nyc-taxi-data-lakehouse/
 ├── batch_project/
-│   ├── dags/             # Airflow workflow and monitoring
-│   ├── deployment/       # Cloud Run job definitions
-│   ├── gx/               # Great Expectations configuration
-│   ├── reference/        # Taxi zone lookup
-│   ├── schema/           # BigQuery schemas
-│   ├── scripts/          # Quality setup and execution
-│   └── spark_jobs/        # Bronze, Silver and staging jobs
+│   ├── dags/
+│   │   ├── batch_pipeline_dag.py
+│   │   └── airflow_monitoring.py
+│   ├── deployment/cloud_run/
+│   │   ├── gx-validation.yaml
+│   │   ├── dbt-run.yaml
+│   │   └── dbt-test.yaml
+│   ├── gx/                      # Expectation suite và checkpoint
+│   ├── reference/               # Taxi lookup CSV
+│   ├── schema/                  # BigQuery schema
+│   ├── scripts/
+│   └── spark_jobs/
+│       ├── 01_ingest_to_bronze.py
+│       ├── 02_bronze_to_silver.py
+│       └── 03_silver_to_staging.py
 ├── dbt/
 │   ├── macros/
 │   ├── models/
-│   │   ├── staging/      # Standardization and integration
-│   │   ├── mart/         # Fact and dimensions
-│   │   ├── aggregate/    # Reporting tables
-│   │   └── smoke/        # Smoke model
+│   │   ├── staging/
+│   │   ├── mart/
+│   │   ├── aggregate/
+│   │   └── smoke/
 │   ├── seeds/
-│   └── Dockerfile
+│   ├── Dockerfile
+│   └── dbt_project.yml
 ├── streaming_project/
-│   ├── cdc_publisher/    # Cloud Run event publisher
-│   ├── dataflow/         # Beam pipeline, tests and SQL checks
-│   ├── deployment/       # Service definition
-│   └── evidence/         # Historical development test logs
+│   ├── cdc_publisher/
+│   ├── dataflow/
+│   │   ├── stream_pipeline.py
+│   │   ├── sample_cdc.avro
+│   │   ├── create_realtime_tables.sql
+│   │   ├── deploy_dataflow.sh
+│   │   ├── cancel_dataflow.sh
+│   │   ├── preflight_no_cost.sh
+│   │   ├── test_local_parser.py
+│   │   └── test_beam_transforms.py
+│   ├── deployment/
+│   └── evidence/
 └── README.md
 ```
 
-## Getting started
+## 11. Hướng dẫn triển khai
 
-### Review and local testing
+### 11.1. Clone repository và kiểm thử local
 
 ```bash
 git clone https://github.com/htram256/nyc-taxi-data-lakehouse.git
 cd nyc-taxi-data-lakehouse/streaming_project/dataflow
 python -m venv .venv
-# Activate the virtual environment for your operating system
+```
+
+Kích hoạt môi trường ảo phù hợp hệ điều hành, sau đó:
+
+```bash
 python -m pip install -r requirements.txt
 python test_local_parser.py
 python test_beam_transforms.py
 ```
 
-Run these in a compatible Python environment with the included Avro sample. Local test execution does not require launching the full Google Cloud architecture; review dependencies and test inputs first.
+Chọn phiên bản Python tương thích với dependencies. Hai bài test sử dụng dữ liệu mẫu và không cần khởi chạy toàn bộ hệ thống Google Cloud.
 
-### Recreating the original cloud environment
+### 11.2. Chuẩn bị Google Cloud
 
-A complete cloud deployment requires a billing-enabled Google Cloud project, suitable IAM permissions and service accounts, Cloud Storage buckets, BigQuery datasets, Pub/Sub, container images, Cloud Run jobs and services, Dataproc, Dataflow, and an Airflow environment.
+Cần GCP project có billing, IAM/service account phù hợp, GCS, BigQuery, Pub/Sub, Dataproc, Dataflow, Cloud Run, container images và môi trường Airflow.
 
-1. Review and configure the project-specific names, regions, datasets, and bucket paths in the source and deployment files.
-2. Provision the required resources and upload the Spark jobs, schemas and reference data.
-3. Configure the dbt BigQuery profile and deploy the Cloud Run job definitions.
-4. Deploy the Airflow DAG and execute the historical batch pipeline.
-5. Create the real-time tables before configuring the CDC publisher and Dataflow job.
-6. Review the preflight script and deployment scripts before launching any billable resources.
-7. Verify staging records, rejected events, dbt tests and reporting tables; stop streaming resources when no longer needed.
+| Bước | Việc cần thực hiện |
+|---|---|
+| 1 | Cấu hình project ID, region, bucket, dataset và quyền trong các file triển khai |
+| 2 | Tạo các bucket và dataset; tải Spark jobs, schema và lookup lên GCS |
+| 3 | Cấu hình dbt profile, build image và triển khai các Cloud Run jobs trong [deployment/cloud_run](batch_project/deployment/cloud_run) |
+| 4 | Đưa DAG vào Airflow và khởi chạy Batch Pipeline |
+| 5 | Tạo bảng real-time bằng [create_realtime_tables.sql](streaming_project/dataflow/create_realtime_tables.sql) |
+| 6 | Triển khai Cloud Run CDC publisher và Pub/Sub, kiểm tra cấu hình Dataflow |
+| 7 | Xem [preflight_no_cost.sh](streaming_project/dataflow/preflight_no_cost.sh) và [deploy_dataflow.sh](streaming_project/dataflow/deploy_dataflow.sh) trước khi chạy tài nguyên tính phí |
+| 8 | Kiểm tra staging, error table, dbt models và dashboard; dừng tài nguyên không sử dụng |
 
-This is a deployment guide, not a one-command installer. The original project-specific configuration must be adapted to a new GCP environment. Do not commit credentials or service-account keys.
+> ⚠️ Đây là hướng dẫn tái triển khai kiến trúc gốc, không phải installer tự động. Cần điều chỉnh cấu hình theo GCP project mới. Không commit service account key hoặc credentials.
 
-## Limitations and future improvements
+## 12. Hạn chế và hướng phát triển
 
-- The current repository is a historical academic implementation, not an active production service.
-- The CDC path is file-event based; a live database CDC connector is not demonstrated here.
-- Future work includes parameterized deployment, infrastructure as code, automated CI testing, monitoring and alerting, cost controls, and stronger replay/idempotency guarantees.
-- A local-first version could make the demonstration reproducible without relying on paid cloud resources.
+- Đây là dự án học tập nhóm; môi trường GCP gốc hiện không còn hoạt động. Source code, sơ đồ và log phát triển được lưu để tham khảo.
+- Luồng streaming sử dụng CDC Avro/file events; chưa chứng minh kết nối CDC trực tiếp với một database đang vận hành.
+- Có thể cải tiến bằng cấu hình tham số hóa, Infrastructure as Code, CI/CD, cảnh báo monitoring, kiểm soát chi phí và cơ chế replay/idempotency chặt chẽ hơn.
+- Có thể xây dựng phiên bản local-first để trình diễn pipeline mà không phụ thuộc tài nguyên cloud trả phí.
 
-## References
+---
 
-- [NYC Taxi & Limousine Commission](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
-- [Google Cloud documentation](https://cloud.google.com/docs)
-- [Apache Beam](https://beam.apache.org/)
+### 📚 Tài liệu tham khảo
+
+- [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
+- [Google Cloud Documentation](https://cloud.google.com/docs)
+- [Apache Spark](https://spark.apache.org/)
 - [Apache Airflow](https://airflow.apache.org/)
-- [dbt documentation](https://docs.getdbt.com/)
+- [Apache Beam](https://beam.apache.org/)
+- [dbt Documentation](https://docs.getdbt.com/)
 - [Great Expectations](https://docs.greatexpectations.io/)
