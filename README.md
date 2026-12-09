@@ -8,7 +8,6 @@
   <img alt="BigQuery" src="https://img.shields.io/badge/BigQuery-669DF6?style=for-the-badge&logo=googlebigquery&logoColor=white" />
   <img alt="Apache Beam" src="https://img.shields.io/badge/Apache_Beam-F58220?style=for-the-badge&logo=apachebeam&logoColor=white" />
   <img alt="dbt" src="https://img.shields.io/badge/dbt-FF694B?style=for-the-badge&logo=dbt&logoColor=white" />
-  <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
 </p>
 
 > **Dự án Data Engineering end-to-end:** Xây dựng hệ thống tích hợp dữ liệu taxi New York từ nhiều nguồn, kết hợp xử lý theo lô (Batch) và xử lý sự kiện gần thời gian thực (Streaming), kiểm soát chất lượng dữ liệu, xây dựng Data Warehouse và phục vụ phân tích giao thông đô thị.
@@ -126,7 +125,6 @@ Hai pipeline hội tụ tại BigQuery. Airflow điều phối luồng batch; Pu
 | 🗄️ BigQuery | Data Warehouse, staging, mart và aggregate |
 | 🧱 dbt / SQL | Chuẩn hóa dữ liệu, mô hình hóa, kiểm thử |
 | ✅ Great Expectations | Kiểm soát chất lượng dữ liệu staging |
-| 🐳 Docker | Đóng gói các thành phần triển khai |
 | 📊 Looker Studio | Trực quan hóa chỉ số giao thông |
 
 ## 4. Nguồn dữ liệu
@@ -244,7 +242,7 @@ Theo báo cáo toàn văn (mục 4.3), nhóm mô phỏng giao dịch taxi trên 
 
 **File:** [app.py](streaming_project/cdc_publisher/app.py)
 
-Publisher được đóng gói bằng Docker và triển khai dưới dạng Cloud Run service. Khi nhận thông tin về file CDC Avro trên GCS, publisher tạo thông điệp metadata gửi tới Pub/Sub. Việc truyền thông điệp thay vì truyền toàn bộ file giúp tách thành phần phát sự kiện khỏi thành phần xử lý dữ liệu.
+Publisher được triển khai dưới dạng Cloud Run service. Khi nhận thông tin về file CDC Avro trên GCS, publisher tạo thông điệp metadata gửi tới Pub/Sub. Việc truyền thông điệp thay vì truyền toàn bộ file giúp tách thành phần phát sự kiện khỏi thành phần xử lý dữ liệu.
 
 ### 6.2. Dataflow / Apache Beam
 
@@ -432,7 +430,6 @@ nyc-taxi-data-lakehouse/
 │   │   ├── aggregate/
 │   │   └── smoke/
 │   ├── seeds/
-│   ├── Dockerfile
 │   └── dbt_project.yml
 ├── streaming_project/
 │   ├── cdc_publisher/
@@ -498,9 +495,7 @@ Cần GCP project có billing, IAM/service account phù hợp, GCS, BigQuery, Pu
 
 ### 📚 Tài liệu tham khảo
 
-- Báo cáo toàn văn Capstone 2 (55 trang), mục 4.3.9, 4.5, 5.1.1 và 6.1; hình 4.22–4.23.
 
-- Báo cáo Đề án thực hành 2 — *Xây dựng nền tảng dữ liệu vận tải đô thị trên Google Cloud* (tài liệu nội bộ dự án, 11 trang): bối cảnh, mục tiêu, nguồn dữ liệu, kiến trúc, Batch Pipeline, Cloud Composer DAG, Medallion và kiểm soát chất lượng.
 - [Nager.Date](https://date.nager.at/) — dữ liệu ngày lễ.
 - [Looker Studio](https://lookerstudio.google.com/) — nền tảng dashboard trong thiết kế dự án.
 
