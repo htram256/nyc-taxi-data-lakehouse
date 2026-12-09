@@ -203,28 +203,7 @@ Các nguồn lịch sử và streaming cần được đưa về cấu trúc th�
 
 **Source:** [batch_pipeline_dag.py](batch_project/dags/batch_pipeline_dag.py)
 
-```mermaid
----
-config:
-  theme: neutral
-  flowchart:
-    htmlLabels: false
-    padding: 20
----
-flowchart TD
-    A[Kiểm tra dữ liệu TLC] --> B[Dataproc: Ingest Bronze]
-    B --> C[Dataproc: Transform Silver]
-    C --> D[Dataproc: Load Staging]
-    D --> E[Cloud Run: GX validation]
-    E --> F[Cloud Run: dbt run]
-    F --> G[Cloud Run: dbt test]
-    classDef ingest fill:#e4f2f8,stroke:#334155,color:#172554
-    classDef test fill:#f0e8fa,stroke:#6e577f,color:#581c87
-    classDef model fill:#e6f5ea,stroke:#456453,color:#14532d
-    class A,B,C,D ingest
-    class E,G test
-    class F model
-```
+![Cloud Composer DAG — 7 tác vụ](docs/batch-orchestration.svg)
 
 | Thành phần DAG | Chức năng |
 |---|---|
