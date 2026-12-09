@@ -63,8 +63,10 @@ Dữ liệu chuyến taxi NYC TLC được công bố dưới dạng file theo t
 ```mermaid
 ---
 config:
-  look: handDrawn
   theme: neutral
+  flowchart:
+    htmlLabels: false
+    padding: 20
 ---
 flowchart TD
     subgraph BATCH[Batch Processing]
@@ -204,8 +206,10 @@ Các nguồn lịch sử và streaming cần được đưa về cấu trúc th�
 ```mermaid
 ---
 config:
-  look: handDrawn
   theme: neutral
+  flowchart:
+    htmlLabels: false
+    padding: 20
 ---
 flowchart TD
     A[Kiểm tra dữ liệu TLC] --> B[Dataproc: Ingest Bronze]
@@ -239,8 +243,10 @@ Các task có quan hệ phụ thuộc để bước downstream chỉ tiếp tụ
 ```mermaid
 ---
 config:
-  look: handDrawn
   theme: neutral
+  flowchart:
+    htmlLabels: false
+    padding: 20
 ---
 flowchart LR
     SQL[🐘 PostgreSQL] --> DS[🔁 Datastream]
@@ -341,8 +347,10 @@ Trong DAG hiện có, GX chạy **sau khi nạp BigQuery Staging và trước db
 ```mermaid
 ---
 config:
-  look: handDrawn
   theme: neutral
+  flowchart:
+    htmlLabels: false
+    padding: 20
 ---
 flowchart TD
     A[Historical Staging] --> C[stg_taxi_trips]
@@ -375,8 +383,10 @@ flowchart TD
 ```mermaid
 ---
 config:
-  look: handDrawn
   theme: neutral
+  flowchart:
+    htmlLabels: false
+    padding: 20
 ---
 flowchart TD
     L[dim_location] --- F[(fact_taxi_trips)]
