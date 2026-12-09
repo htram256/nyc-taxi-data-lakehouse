@@ -8,6 +8,7 @@
   <img alt="BigQuery" src="https://img.shields.io/badge/BigQuery-669DF6?style=for-the-badge&logo=googlebigquery&logoColor=white" />
   <img alt="Apache Beam" src="https://img.shields.io/badge/Apache_Beam-F58220?style=for-the-badge&logo=apachebeam&logoColor=white" />
   <img alt="dbt" src="https://img.shields.io/badge/dbt-FF694B?style=for-the-badge&logo=dbt&logoColor=white" />
+  <img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" />
 </p>
 
 > **Dự án Data Engineering end-to-end:** Xây dựng hệ thống tích hợp dữ liệu taxi New York từ nhiều nguồn, kết hợp xử lý theo lô (Batch) và xử lý sự kiện gần thời gian thực (Streaming), kiểm soát chất lượng dữ liệu, xây dựng Data Warehouse và phục vụ phân tích giao thông đô thị.
@@ -60,6 +61,11 @@ Dữ liệu chuyến taxi NYC TLC được công bố dưới dạng file theo t
 ### 🏗️ Kiến trúc tổng thể
 
 ```mermaid
+---
+config:
+  look: handDrawn
+  theme: neutral
+---
 flowchart TD
     subgraph BATCH[Batch Processing]
       A[NYC TLC Parquet] --> D[Dataproc / PySpark]
@@ -73,7 +79,10 @@ flowchart TD
       H --> P[Great Expectations]
     end
     subgraph STREAM[Streaming Processing]
-      I[(GCS CDC Avro)] --> J[Cloud Run Publisher]
+      SQL[🐘 Cloud SQL PostgreSQL] --> DS[🔁 Datastream]
+      DS --> I[(📁 GCS CDC Avro)]
+      I --> EV[⚡ Eventarc]
+      EV --> J[☁️ Cloud Run Publisher]
       J --> K[Pub/Sub]
       K --> M[Dataflow / Apache Beam]
       I --> M
@@ -90,13 +99,13 @@ flowchart TD
     U[Apache Airflow] -.-> D
     U -.-> P
     U -.-> Q
-    classDef batch fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef stream fill:#ffedd5,stroke:#ea580c,color:#431407
-    classDef warehouse fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef batch fill:#e4f2f8,stroke:#334155,color:#172554
+    classDef stream fill:#fff1df,stroke:#70513a,color:#431407
+    classDef warehouse fill:#e6f5ea,stroke:#456453,color:#14532d
     classDef err fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
-    classDef control fill:#f3e8ff,stroke:#9333ea,color:#581c87
+    classDef control fill:#f0e8fa,stroke:#6e577f,color:#581c87
     class A,B,C,D,E,F,G,H,L batch
-    class I,J,K,M,N stream
+    class SQL,DS,I,EV,J,K,M,N stream
     class Q,R,S,T warehouse
     class O err
     class U,P control
@@ -120,6 +129,11 @@ Hai pipeline hội tụ tại BigQuery. Airflow điều phối luồng batch; Pu
 | ⚡ Dataproc / PySpark | Xử lý phân tán, chuẩn hóa và nạp dữ liệu theo lô |
 | 🔄 Cloud Composer / Apache Airflow | Điều phối DAG, quản lý phụ thuộc giữa các task |
 | 📩 Pub/Sub | Truyền thông điệp chứa metadata file sự kiện |
+| 🐳 Docker | Đóng gói dbt và CDC Publisher để triển khai Cloud Run; không dùng Docker Compose |
+| 📦 Artifact Registry | Lưu container image phục vụ triển khai |
+| 🐘 Cloud SQL PostgreSQL | Nguồn giao dịch mô phỏng cho CDC |
+| 🔁 Datastream | Thu nhận thay đổi từ PostgreSQL thành Avro trên GCS |
+| ⚡ Eventarc | Kích hoạt Publisher khi file CDC xuất hiện |
 | 🚀 Cloud Run | Chạy CDC publisher, dbt và job kiểm thử GX |
 | 🌊 Dataflow / Apache Beam | Đọc Avro, xử lý streaming, kiểm tra và phân luồng dữ liệu |
 | 🗄️ BigQuery | Data Warehouse, staging, mart và aggregate |
@@ -188,6 +202,11 @@ Các nguồn lịch sử và streaming cần được đưa về cấu trúc th�
 **Source:** [batch_pipeline_dag.py](batch_project/dags/batch_pipeline_dag.py)
 
 ```mermaid
+---
+config:
+  look: handDrawn
+  theme: neutral
+---
 flowchart TD
     A[Kiểm tra dữ liệu TLC] --> B[Dataproc: Ingest Bronze]
     B --> C[Dataproc: Transform Silver]
@@ -195,9 +214,9 @@ flowchart TD
     D --> E[Cloud Run: GX validation]
     E --> F[Cloud Run: dbt run]
     F --> G[Cloud Run: dbt test]
-    classDef ingest fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef test fill:#f3e8ff,stroke:#9333ea,color:#581c87
-    classDef model fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef ingest fill:#e4f2f8,stroke:#334155,color:#172554
+    classDef test fill:#f0e8fa,stroke:#6e577f,color:#581c87
+    classDef model fill:#e6f5ea,stroke:#456453,color:#14532d
     class A,B,C,D ingest
     class E,G test
     class F model
@@ -218,31 +237,39 @@ Các task có quan hệ phụ thuộc để bước downstream chỉ tiếp tụ
 ### 🌊 Luồng xử lý sự kiện
 
 ```mermaid
+---
+config:
+  look: handDrawn
+  theme: neutral
+---
 flowchart LR
-    A[(Avro / GCS)] --> B[Cloud Run]
+    SQL[🐘 PostgreSQL] --> DS[🔁 Datastream]
+    DS --> A[(📁 Avro / GCS)]
+    A --> EV[⚡ Eventarc]
+    EV --> B[☁️ Cloud Run]
     B --> C[Pub/Sub]
     C --> D[Beam / Dataflow]
     A --> D
     D --> E{Validation}
     E -->|Hợp lệ| F[(Realtime Staging)]
     E -->|Không hợp lệ| G[(Error Table)]
-    classDef source fill:#ffedd5,stroke:#ea580c,color:#431407
-    classDef good fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef source fill:#fff1df,stroke:#70513a,color:#431407
+    classDef good fill:#e6f5ea,stroke:#456453,color:#14532d
     classDef bad fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
-    class A,B,C,D,E source
+    class SQL,DS,A,EV,B,C,D,E source
     class F good
     class G bad
 ```
 
 ### 6.0. Nguồn CDC và kiến trúc triển khai gốc
 
-Theo báo cáo toàn văn (mục 4.3), nhóm mô phỏng giao dịch taxi trên Cloud SQL PostgreSQL, dùng Datastream để thu nhận thay đổi và lưu Avro vào GCS. Eventarc kích hoạt Cloud Run Publisher, sau đó Pub/Sub chuyển metadata đến Dataflow. Repository hiện lưu phần publisher, Beam và các mẫu Avro; không bao gồm toàn bộ cấu hình hạ tầng nguồn.
+Trong triển khai gốc, nhóm mô phỏng giao dịch taxi trên Cloud SQL PostgreSQL, dùng Datastream để thu nhận thay đổi và lưu Avro vào GCS. Eventarc kích hoạt Cloud Run Publisher, sau đó Pub/Sub chuyển metadata đến Dataflow. Repository hiện lưu phần publisher, Beam và các mẫu Avro; không bao gồm toàn bộ cấu hình hạ tầng nguồn.
 
 ### 6.1. CDC Publisher
 
 **File:** [app.py](streaming_project/cdc_publisher/app.py)
 
-Publisher được triển khai dưới dạng Cloud Run service. Khi nhận thông tin về file CDC Avro trên GCS, publisher tạo thông điệp metadata gửi tới Pub/Sub. Việc truyền thông điệp thay vì truyền toàn bộ file giúp tách thành phần phát sự kiện khỏi thành phần xử lý dữ liệu.
+Publisher được đóng gói bằng Dockerfile và triển khai dưới dạng Cloud Run service. Khi nhận thông tin về file CDC Avro trên GCS, publisher tạo thông điệp metadata gửi tới Pub/Sub. Việc truyền thông điệp thay vì truyền toàn bộ file giúp tách thành phần phát sự kiện khỏi thành phần xử lý dữ liệu.
 
 ### 6.2. Dataflow / Apache Beam
 
@@ -268,7 +295,7 @@ Publisher được triển khai dưới dạng Cloud Run service. Khi nhận th�
 | PySpark trên Dataproc | Apache Beam trên Dataflow |
 | Historical staging | Real-time staging và error table |
 
-Hai nguồn được chuẩn hóa trong các model staging dbt, sau đó hợp nhất qua [int_taxi_trips_unified.sql](dbt/models/staging/int_taxi_trips_unified.sql). Báo cáo ghi nhận nguồn CDC PostgreSQL qua Datastream; mã nguồn lưu trong repository tập trung vào phần xử lý file sự kiện phía downstream.
+Hai nguồn được chuẩn hóa trong các model staging dbt, sau đó hợp nhất qua [int_taxi_trips_unified.sql](dbt/models/staging/int_taxi_trips_unified.sql). Nguồn CDC trong triển khai gốc là PostgreSQL qua Datastream; mã nguồn lưu trong repository tập trung vào phần xử lý file sự kiện phía downstream.
 
 ## 7. Data Quality và kiểm thử
 
@@ -284,7 +311,7 @@ Hai nguồn được chuẩn hóa trong các model staging dbt, sau đó hợp n
 
 ### 🔍 Nhóm kiểm tra Great Expectations
 
-Theo báo cáo đề án, các quy tắc chất lượng được thiết kế theo năm nhóm:
+Các nhóm quy tắc chất lượng được thiết kế gồm:
 
 | Nhóm | Nội dung kiểm tra |
 |---|---|
@@ -312,6 +339,11 @@ Trong DAG hiện có, GX chạy **sau khi nạp BigQuery Staging và trước db
 ### 🧱 Các tầng mô hình
 
 ```mermaid
+---
+config:
+  look: handDrawn
+  theme: neutral
+---
 flowchart TD
     A[Historical Staging] --> C[stg_taxi_trips]
     B[Realtime Staging] --> D[stg_realtime_taxi_trips]
@@ -321,9 +353,9 @@ flowchart TD
     G[Dimensions] --> F
     F --> H[Aggregate Models]
     H --> I[Dashboard]
-    classDef stg fill:#dbeafe,stroke:#2563eb,color:#172554
-    classDef mart fill:#f3e8ff,stroke:#9333ea,color:#581c87
-    classDef gold fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef stg fill:#e4f2f8,stroke:#334155,color:#172554
+    classDef mart fill:#f0e8fa,stroke:#6e577f,color:#581c87
+    classDef gold fill:#e6f5ea,stroke:#456453,color:#14532d
     class A,B,C,D,E stg
     class F,G mart
     class H,I gold
@@ -341,6 +373,11 @@ flowchart TD
 ### ⭐ Mô hình Fact - Dimension
 
 ```mermaid
+---
+config:
+  look: handDrawn
+  theme: neutral
+---
 flowchart TD
     L[dim_location] --- F[(fact_taxi_trips)]
     T[dim_time] --- F
@@ -350,7 +387,7 @@ flowchart TD
     R[dim_rate_code] --- F
     W[dim_weather] --- F
     H[dim_holiday] --- F
-    classDef fact fill:#2563eb,stroke:#1d4ed8,color:white
+    classDef fact fill:#fff2ca,stroke:#735a21,color:#3c2b0b
     classDef dim fill:#dbeafe,stroke:#60a5fa,color:#172554
     class F fact
     class L,T,V,S,P,R,W,H dim
@@ -391,7 +428,7 @@ Source: [dbt/models/mart](dbt/models/mart).
 - Xu hướng doanh thu biến động ra sao theo ngày?
 - Nhu cầu taxi biến động như thế nào trong các tuần có điều kiện thời tiết khác nhau?
 
-Các bảng aggregate cung cấp dữ liệu sẵn sàng cho dashboard, giúp tách logic tính toán khỏi tầng trình bày. Theo báo cáo toàn văn, hình 4.22 (trang PDF 43) ghi nhận kết quả hợp nhất tại fact_taxi_trips; hình 4.23 (trang PDF 44) ghi nhận dashboard Looker Studio. Các chỉ số tại thời điểm chụp:
+Các bảng aggregate cung cấp dữ liệu sẵn sàng cho dashboard, giúp tách logic tính toán khỏi tầng trình bày. Kết quả ghi nhận trong đợt triển khai gốc: dữ liệu Batch và Realtime được hợp nhất tại fact_taxi_trips và trực quan hóa bằng Looker Studio. Các chỉ số tại thời điểm chụp:
 
 | 📊 Chỉ số | Kết quả lịch sử |
 |---|---:|
@@ -400,7 +437,7 @@ Các bảng aggregate cung cấp dữ liệu sẵn sàng cho dashboard, giúp t�
 | Giá cước trung bình | 12,80 USD |
 | Khoảng cách trung bình | 1,87 dặm |
 
-Dashboard có bộ lọc thời gian, thời tiết, nguồn dữ liệu; biểu đồ nhu cầu theo thời gian, bản đồ pickup/dropoff và bảng chuyến Realtime mới nhất. Báo cáo ghi nhận dbt-run và dbt-test hoàn thành thành công trong môi trường GCP gốc. Đây là kết quả lịch sử theo báo cáo, không phải kết quả chạy lại hiện tại; chưa đủ để xác nhận mọi trường hợp deduplication xuyên nguồn hoặc độ trễ cập nhật.
+Dashboard có bộ lọc thời gian, thời tiết, nguồn dữ liệu; biểu đồ nhu cầu theo thời gian, bản đồ pickup/dropoff và bảng chuyến Realtime mới nhất. Trong đợt triển khai gốc, dbt-run và dbt-test hoàn thành thành công trong môi trường GCP gốc. Đây là kết quả lịch sử theo báo cáo, không phải kết quả chạy lại hiện tại; chưa đủ để xác nhận mọi trường hợp deduplication xuyên nguồn hoặc độ trễ cập nhật.
 
 ## 10. Cấu trúc repository
 
@@ -487,7 +524,7 @@ Cần GCP project có billing, IAM/service account phù hợp, GCS, BigQuery, Pu
 ## 12. Hạn chế và hướng phát triển
 
 - Đây là dự án học tập nhóm; môi trường GCP gốc hiện không còn hoạt động. Source code, sơ đồ và log phát triển được lưu để tham khảo.
-- Nguồn Streaming trong báo cáo sử dụng PostgreSQL và Datastream với dữ liệu chủ yếu mô phỏng. Cần kiểm thử thêm tính nhất quán khóa giữa hai nguồn và cập nhật tự động Gold Mart.
+- Nguồn Streaming trong triển khai gốc sử dụng PostgreSQL và Datastream với dữ liệu chủ yếu mô phỏng. Cần kiểm thử thêm tính nhất quán khóa giữa hai nguồn và cập nhật tự động Gold Mart.
 - Có thể cải tiến bằng cấu hình tham số hóa, Infrastructure as Code, CI/CD, cảnh báo monitoring, kiểm soát chi phí và cơ chế replay/idempotency chặt chẽ hơn.
 - Có thể xây dựng phiên bản local-first để trình diễn pipeline mà không phụ thuộc tài nguyên cloud trả phí.
 
